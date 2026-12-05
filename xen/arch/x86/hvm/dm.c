@@ -11,6 +11,7 @@
 #include <xen/nospec.h>
 #include <xen/sched.h>
 
+#include <asm/altp2m.h>
 #include <asm/hap.h>
 #include <asm/hvm/cacheattr.h>
 #include <asm/shadow.h>
@@ -120,8 +121,9 @@ static int modified_memory(struct domain *d,
     unsigned int batch_rem_pfns = cont_check_interval;
     /* Used for continuation. */
     unsigned int *pfns_done = &header->opaque;
+    bool log_dirty = paging_mode_log_dirty(d);
 
-    if ( !paging_mode_log_dirty(d) )
+    if ( !log_dirty && !altp2m_active(d) )
         return 0;
 
     if ( (bufs->buf[EXTENTS_BUFFER].size /
@@ -171,6 +173,11 @@ static int modified_memory(struct domain *d,
         for ( ; pfn < end_pfn; pfn++ )
         {
             struct page_info *page;
+
+            p2m_altp2m_undo_remap(d, _gfn(pfn));
+
+            if ( !log_dirty )
+                continue;
 
             page = get_page_from_gfn(d, pfn, NULL, P2M_UNSHARE);
             if ( page )

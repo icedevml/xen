@@ -572,6 +572,59 @@ int p2m_change_altp2m_gfn(struct domain *d, unsigned int idx,
     return rc;
 }
 
+void p2m_altp2m_undo_remap(struct domain *d, gfn_t gfn)
+{
+    struct p2m_domain *hp2m = p2m_get_hostp2m(d);
+    p2m_type_t ht;
+    p2m_access_t ha;
+    mfn_t hmfn;
+    unsigned int i;
+
+    if ( !altp2m_active(d) )
+        return;
+
+    p2m_lock(hp2m);
+
+    hmfn = hp2m->get_entry(hp2m, gfn, &ht, &ha, 0, NULL, NULL);
+    if ( !mfn_valid(hmfn) || (ht != p2m_ram_rw && ht != p2m_ram_logdirty) )
+        goto out;
+
+    for ( i = 0; i < d->nr_altp2m; i++ )
+    {
+        struct p2m_domain *ap2m;
+        p2m_type_t at;
+        p2m_access_t aa;
+        unsigned int order;
+        mfn_t amfn;
+        bool sve;
+
+        if ( !altp2m_is_eptp_valid(d, i) )
+            continue;
+
+        ap2m = d->arch.altp2m_p2m[i];
+
+        p2m_lock(ap2m);
+
+        amfn = ap2m->get_entry(ap2m, gfn, &at, &aa, 0, &order, &sve);
+        if ( mfn_valid(amfn) && !mfn_eq(amfn, hmfn) &&
+             order == PAGE_ORDER_4K )
+        {
+            int rc = ap2m->set_entry(ap2m, gfn, hmfn, PAGE_ORDER_4K, ht, aa,
+                                     sve);
+
+            if ( rc )
+                gdprintk(XENLOG_WARNING,
+                         "%pd altp2m %u: failed to undo the remap of gfn %"PRI_gfn": %d\n",
+                         d, i, gfn_x(gfn), rc);
+        }
+
+        p2m_unlock(ap2m);
+    }
+
+ out:
+    p2m_unlock(hp2m);
+}
+
 int p2m_altp2m_propagate_change(struct domain *d, gfn_t gfn,
                                 mfn_t mfn, unsigned int page_order,
                                 p2m_type_t p2mt, p2m_access_t p2ma)

@@ -951,7 +951,11 @@ int p2m_change_altp2m_gfn(struct domain *d, unsigned int idx,
 int p2m_set_altp2m_view_visibility(struct domain *d, unsigned int altp2m_idx,
                                    uint8_t visible);
 
+/* Undo altp2m remaps of a gfn that was written from outside the guest. */
+void p2m_altp2m_undo_remap(struct domain *d, gfn_t gfn);
+
 #else /* !CONFIG_ALTP2M */
+static inline void p2m_altp2m_undo_remap(struct domain *d, gfn_t gfn) {}
 struct p2m_domain *p2m_get_altp2m(struct vcpu *v);
 bool p2m_set_altp2m(struct vcpu *v, unsigned int idx);
 #endif /* CONFIG_ALTP2M */
