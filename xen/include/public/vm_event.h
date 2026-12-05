@@ -162,6 +162,11 @@
 #define VM_EVENT_REASON_VMEXIT                  15
 /* IN/OUT Instruction executed */
 #define VM_EVENT_REASON_IO_INSTRUCTION          16
+/*
+ * An altp2m view's remap of a gfn was undone, because the page was written
+ * from outside the guest (by a device model). Sent without a paused vCPU.
+ */
+#define VM_EVENT_REASON_ALTP2M_REMAP_UNDONE     17
 
 /* Supported values for the vm_event_write_ctrlreg index. */
 #define VM_EVENT_X86_CR0    0
@@ -294,6 +299,12 @@ struct vm_event_mem_access {
     uint32_t _pad;
 };
 
+struct vm_event_altp2m_remap_undone {
+    uint64_t gfn;
+    uint16_t altp2m_idx;    /* the view whose remap is gone */
+    uint16_t _pad[3];
+};
+
 struct vm_event_write_ctrlreg {
     uint32_t index;
     uint32_t _pad;
@@ -419,6 +430,7 @@ typedef struct vm_event_st {
         struct vm_event_cpuid                 cpuid;
         struct vm_event_vmexit                vmexit;
         struct vm_event_io                    io;
+        struct vm_event_altp2m_remap_undone   altp2m_remap_undone;
         union {
             struct vm_event_interrupt_x86     x86;
         } interrupt;

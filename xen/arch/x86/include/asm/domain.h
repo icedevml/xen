@@ -461,6 +461,7 @@ struct arch_domain
         unsigned int control_register_values                               : 1;
         unsigned int vmexit_enabled                                        : 1;
         unsigned int vmexit_sync                                           : 1;
+        unsigned int altp2m_remap_undone_enabled                           : 1;
         struct monitor_msr_bitmap *msr_bitmap;
         uint64_t write_ctrlreg_mask[4];
     } monitor;

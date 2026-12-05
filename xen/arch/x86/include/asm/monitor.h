@@ -95,6 +95,9 @@ static inline uint32_t arch_monitor_get_capabilities(struct domain *d)
                     (1U << XEN_DOMCTL_MONITOR_EVENT_VMEXIT) |
                     (1U << XEN_DOMCTL_MONITOR_EVENT_IO));
 
+    if ( hvm_altp2m_supported() )
+        capabilities |= (1U << XEN_DOMCTL_MONITOR_EVENT_ALTP2M_REMAP_UNDONE);
+
     if ( hvm_is_singlestep_supported() )
         capabilities |= (1U << XEN_DOMCTL_MONITOR_EVENT_SINGLESTEP);
 

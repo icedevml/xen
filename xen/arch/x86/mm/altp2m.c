@@ -9,6 +9,7 @@
 #include <asm/altp2m.h>
 #include <public/hvm/hvm_op.h>
 #include <xen/event.h>
+#include <xen/vm_event.h>
 #include <xen/xvmalloc.h>
 #include "mm-locks.h"
 #include "p2m.h"
@@ -572,16 +573,22 @@ int p2m_change_altp2m_gfn(struct domain *d, unsigned int idx,
     return rc;
 }
 
-void p2m_altp2m_undo_remap(struct domain *d, gfn_t gfn)
+int p2m_altp2m_undo_remap(struct domain *d, gfn_t gfn)
 {
     struct p2m_domain *hp2m = p2m_get_hostp2m(d);
+    bool notify = d->arch.monitor.altp2m_remap_undone_enabled &&
+                  vm_event_check_ring(d->vm_event_monitor);
     p2m_type_t ht;
     p2m_access_t ha;
     mfn_t hmfn;
     unsigned int i;
+    /* Views to send a request for, once the p2m locks are dropped. */
+    uint16_t undone_view[8];
+    unsigned int nr_undone = 0;
+    int ret = 0;
 
     if ( !altp2m_active(d) )
-        return;
+        return 0;
 
     p2m_lock(hp2m);
 
@@ -589,7 +596,7 @@ void p2m_altp2m_undo_remap(struct domain *d, gfn_t gfn)
     if ( !mfn_valid(hmfn) || (ht != p2m_ram_rw && ht != p2m_ram_logdirty) )
         goto out;
 
-    for ( i = 0; i < d->nr_altp2m; i++ )
+    for ( i = 0; i < d->nr_altp2m && !ret; i++ )
     {
         struct p2m_domain *ap2m;
         p2m_type_t at;
@@ -609,13 +616,29 @@ void p2m_altp2m_undo_remap(struct domain *d, gfn_t gfn)
         if ( mfn_valid(amfn) && !mfn_eq(amfn, hmfn) &&
              order == PAGE_ORDER_4K )
         {
-            int rc = ap2m->set_entry(ap2m, gfn, hmfn, PAGE_ORDER_4K, ht, aa,
-                                     sve);
+            /*
+             * With more remapping views than fit the list the caller comes
+             * back as well: the views handled so far no longer remap the gfn.
+             */
+            if ( notify &&
+                 (nr_undone == ARRAY_SIZE(undone_view) ||
+                  vm_event_claim_slot_nosleep(d, d->vm_event_monitor)) )
+                ret = -EBUSY;
+            else
+            {
+                int rc = ap2m->set_entry(ap2m, gfn, hmfn, PAGE_ORDER_4K, ht,
+                                         aa, sve);
 
-            if ( rc )
-                gdprintk(XENLOG_WARNING,
-                         "%pd altp2m %u: failed to undo the remap of gfn %"PRI_gfn": %d\n",
-                         d, i, gfn_x(gfn), rc);
+                if ( notify && !rc )
+                    undone_view[nr_undone++] = i;
+                else if ( notify )
+                    vm_event_cancel_slot(d, d->vm_event_monitor);
+
+                if ( rc )
+                    gdprintk(XENLOG_WARNING,
+                             "%pd altp2m %u: failed to undo the remap of gfn %"PRI_gfn": %d\n",
+                             d, i, gfn_x(gfn), rc);
+            }
         }
 
         p2m_unlock(ap2m);
@@ -623,6 +646,19 @@ void p2m_altp2m_undo_remap(struct domain *d, gfn_t gfn)
 
  out:
     p2m_unlock(hp2m);
+
+    for ( i = 0; i < nr_undone; i++ )
+    {
+        vm_event_request_t req = {
+            .reason = VM_EVENT_REASON_ALTP2M_REMAP_UNDONE,
+            .u.altp2m_remap_undone.gfn = gfn_x(gfn),
+            .u.altp2m_remap_undone.altp2m_idx = undone_view[i],
+        };
+
+        vm_event_put_request(d, d->vm_event_monitor, &req);
+    }
+
+    return ret;
 }
 
 int p2m_altp2m_propagate_change(struct domain *d, gfn_t gfn,

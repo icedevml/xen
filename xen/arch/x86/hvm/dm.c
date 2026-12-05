@@ -136,6 +136,7 @@ static int modified_memory(struct domain *d,
         struct xen_dm_op_modified_memory_extent extent;
         unsigned int batch_nr;
         xen_pfn_t pfn, end_pfn;
+        bool extent_done = false;
 
         if ( !COPY_FROM_GUEST_BUF_OFFSET(extent, bufs, EXTENTS_BUFFER,
                                          (*rem_extents - 1) * sizeof(extent)) )
@@ -166,6 +167,7 @@ static int modified_memory(struct domain *d,
         {
             (*rem_extents)--;
             *pfns_done = 0;
+            extent_done = true;
         }
 
         batch_rem_pfns -= batch_nr;
@@ -174,7 +176,17 @@ static int modified_memory(struct domain *d,
         {
             struct page_info *page;
 
-            p2m_altp2m_undo_remap(d, _gfn(pfn));
+            if ( p2m_altp2m_undo_remap(d, _gfn(pfn)) == -EBUSY )
+            {
+                /*
+                 * The monitor has to be told about an undone remap and its
+                 * ring is full: come back to this pfn.
+                 */
+                if ( extent_done )
+                    (*rem_extents)++;
+                *pfns_done = pfn - extent.first_pfn;
+                return -ERESTART;
+            }
 
             if ( !log_dirty )
                 continue;
